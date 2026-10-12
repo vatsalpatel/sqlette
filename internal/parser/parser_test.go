@@ -48,41 +48,40 @@ func TestParseSelect(t *testing.T) {
 	}{
 		{"single column", "SELECT name FROM users", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: col("name")}},
-			From:    ast.TableRef{Name: "users"},
+			From:    &ast.TableRef{Name: "users"},
 		}},
 		{"star", "SELECT * FROM users", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: &ast.Star{}}},
-			From:    ast.TableRef{Name: "users"},
+			From:    &ast.TableRef{Name: "users"},
 		}},
 		{"column alias", "SELECT id, name AS n FROM users", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{
 				{Expr: col("id")},
 				{Expr: col("name"), Alias: "n"},
 			},
-			From: ast.TableRef{Name: "users"},
+			From: &ast.TableRef{Name: "users"},
 		}},
 		{"table alias", "SELECT x FROM users AS u", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: col("x")}},
-			From:    ast.TableRef{Name: "users", Alias: "u"},
+			From:    &ast.TableRef{Name: "users", Alias: "u"},
 		}},
 		{"where clause", "SELECT name FROM users WHERE age > 30", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: col("name")}},
-			From:    ast.TableRef{Name: "users"},
+			From:    &ast.TableRef{Name: "users"},
 			Where:   bin(token.GT, col("age"), intLit("30")),
 		}},
 		{"no table", "SELECT 1;", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: intLit("1")}},
-			From:    ast.TableRef{Name: ""},
 		}},
 		{"aliased expression", "SELECT a + b AS sum FROM t", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{
 				{Expr: bin(token.PLUS, col("a"), col("b")), Alias: "sum"},
 			},
-			From: ast.TableRef{Name: "t"},
+			From: &ast.TableRef{Name: "t"},
 		}},
 		{"where with and", "SELECT * FROM t WHERE a > 1 AND b < 2", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: &ast.Star{}}},
-			From:    ast.TableRef{Name: "t"},
+			From:    &ast.TableRef{Name: "t"},
 			Where: bin(token.AND,
 				bin(token.GT, col("a"), intLit("1")),
 				bin(token.LT, col("b"), intLit("2"))),
@@ -97,20 +96,20 @@ func TestParseSelect(t *testing.T) {
 					{Expr: bin(token.PERCENT, col("age"), intLit("2"))},
 					{Expr: bin(token.PLUS, bin(token.PERCENT, col("age"), intLit("2")), intLit("1"))},
 				},
-				From: ast.TableRef{Name: "users"},
+				From: &ast.TableRef{Name: "users"},
 			},
 		},
 		{"star plus column", "SELECT *, extra FROM users", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: &ast.Star{}}, {Expr: col("extra")}},
-			From:    ast.TableRef{Name: "users"},
+			From:    &ast.TableRef{Name: "users"},
 		}},
 		{"qualified column", "SELECT t.x FROM t", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: &ast.ColumnRef{Table: "t", Name: "x"}}},
-			From:    ast.TableRef{Name: "t"},
+			From:    &ast.TableRef{Name: "t"},
 		}},
 		{"qualified *", "SELECT t.* FROM t", &ast.SelectStmt{
 			Columns: []ast.ResultColumn{{Expr: &ast.Star{Table: "t"}}},
-			From:    ast.TableRef{Name: "t"},
+			From:    &ast.TableRef{Name: "t"},
 		}},
 	}
 	for _, tt := range tests {

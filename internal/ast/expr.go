@@ -22,6 +22,15 @@ type (
 		Left, Right Expression
 		Op          token.Kind
 	}
+	FuncCall struct {
+		Name string
+		Args []Expression
+		Star bool
+	}
+	Slot struct {
+		Index int
+		Label string
+	}
 )
 
 func (e *Literal) exprNode()   {}
@@ -29,3 +38,5 @@ func (e *ColumnRef) exprNode() {}
 func (e *Star) exprNode()      {}
 func (e *Unary) exprNode()     {}
 func (e *Binary) exprNode()    {}
+func (e *FuncCall) exprNode()  {}
+func (e *Slot) exprNode()      {}

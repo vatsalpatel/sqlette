@@ -51,6 +51,24 @@ type Limit struct {
 	Offset int64
 }
 
+type Join struct {
+	Left, Right Node
+	On          ast.Expression
+	Type        ast.JoinType
+}
+
+type Aggregate struct {
+	Input   Node
+	GroupBy []ast.Expression
+	Aggs    []AggCall
+}
+
+type AggCall struct {
+	Name, Label string
+	Arg         ast.Expression
+	Star        bool
+}
+
 type Bound struct {
 	Value     ast.Expression
 	Inclusive bool
@@ -73,5 +91,7 @@ func (i *IndexScan) isNode() {}
 func (o *OneRow) isNode()    {}
 func (s *Sort) isNode()      {}
 func (l *Limit) isNode()     {}
+func (j *Join) isNode()      {}
+func (a *Aggregate) isNode() {}
 func (d *Delete) isNode()    {}
 func (u *Update) isNode()    {}

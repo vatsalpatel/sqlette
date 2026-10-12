@@ -75,18 +75,44 @@ func Scan(tbl *catalog.Table, alias string, indexes []*catalog.Index, where ast.
 
 func Select(cat *catalog.Catalog, stmt *ast.SelectStmt) (plan.Node, error) {
 	var node plan.Node
-	if stmt.From.Name == "" {
+	switch from := stmt.From.(type) {
+	case nil:
 		node = &plan.OneRow{}
 		if stmt.Where != nil {
 			node = &plan.Filter{Input: node, Predicate: stmt.Where}
 		}
-	} else {
-		tbl, ok := cat.Get(stmt.From.Name)
+	case *ast.TableRef:
+		tbl, ok := cat.Get(from.Name)
 		if !ok {
-			return nil, fmt.Errorf("table %s does not exist", stmt.From.Name)
+			return nil, fmt.Errorf("table %s does not exist", from.Name)
 		}
-		node = ScanTable(cat, tbl, stmt.From.Alias, stmt.Where)
+		node = ScanTable(cat, tbl, from.Alias, stmt.Where)
+	case *ast.Join:
+		srcs := map[string]*catalog.Table{}
+		if err := collectSources(cat, from, srcs); err != nil {
+			return nil, err
+		}
+		var pool []ast.Expression
+		collectOn(from, &pool)
+		if stmt.Where != nil {
+			pool = append(pool, conjuncts(stmt.Where)...)
+		}
+		placed := make([]bool, len(pool))
+		joined, _, err := buildFrom(cat, from, srcs, pool, placed)
+		if err != nil {
+			return nil, err
+		}
+		var rest []ast.Expression
+		for i, p := range pool {
+			if !placed[i] {
+				rest = append(rest, p)
+			}
+		}
+		node = filtered(joined, conjoin(rest))
+	default:
+		return nil, fmt.Errorf("unknown from clause %T", stmt.From)
 	}
+
 	keys, err := sortKeysFor(stmt)
 	if err != nil {
 		return nil, err
@@ -302,3 +328,206 @@ func intLiteral(expr ast.Expression) (int64, error) {
 	}
 	return strconv.ParseInt(lit.Value, 10, 64)
 }
+
+func conjoin(preds []ast.Expression) ast.Expression {
+	var out ast.Expression
+	for _, p := range preds {
+		if out == nil {
+			out = p
+			continue
+		}
+		out = &ast.Binary{Left: out, Op: token.AND, Right: p}
+	}
+	return out
+}
+
+func sourceKey(ref *ast.TableRef) string {
+	if ref.Alias != "" {
+		return strings.ToLower(ref.Alias)
+	}
+	return strings.ToLower(ref.Name)
+}
+
+func collectSources(cat *catalog.Catalog, item ast.FromItem, out map[string]*catalog.Table) error {
+	switch it := item.(type) {
+	case *ast.TableRef:
+		tbl, ok := cat.Get(it.Name)
+		if !ok {
+			return fmt.Errorf("table %s does not exist", it.Name)
+		}
+		key := sourceKey(it)
+		if _, dup := out[key]; dup {
+			return fmt.Errorf("%s appears twice in FROM, use an alias", key)
+		}
+		out[key] = tbl
+		return nil
+	case *ast.Join:
+		if err := collectSources(cat, it.Left, out); err != nil {
+			return err
+		}
+		return collectSources(cat, it.Right, out)
+	default:
+		return fmt.Errorf("unknown FROM clause %T", item)
+	}
+}
+
+func collectOn(item ast.FromItem, pool *[]ast.Expression) {
+	join, ok := item.(*ast.Join)
+	if !ok {
+		return
+	}
+	collectOn(join.Left, pool)
+	collectOn(join.Right, pool)
+	if join.Type == ast.LeftJoin {
+		return
+	}
+	if join.On != nil {
+		*pool = append(*pool, conjuncts(join.On)...)
+	}
+}
+
+func sourcesOf(expr ast.Expression, srcs map[string]*catalog.Table) (map[string]bool, bool) {
+	out := map[string]bool{}
+	ok := true
+	var walk func(ast.Expression)
+	walk = func(e ast.Expression) {
+		switch n := e.(type) {
+		case *ast.ColumnRef:
+			if n.Table != "" {
+				out[strings.ToLower(n.Table)] = true
+				return
+			}
+			found := ""
+			for key, tbl := range srcs {
+				if _, has := tbl.ColumnIndex(n.Name); has {
+					if found != "" {
+						ok = false
+						return
+					}
+					found = key
+				}
+			}
+			if found == "" {
+				ok = false
+				return
+			}
+			out[found] = true
+		case *ast.Binary:
+			walk(n.Left)
+			walk(n.Right)
+		case *ast.Unary:
+			walk(n.Operand)
+		case *ast.Star:
+			ok = false
+		}
+	}
+	walk(expr)
+	return out, ok
+}
+
+func buildFrom(cat *catalog.Catalog, item ast.FromItem, srcs map[string]*catalog.Table,
+	pool []ast.Expression, placed []bool) (plan.Node, map[string]bool, error) {
+
+	switch it := item.(type) {
+	case *ast.TableRef:
+		tbl, ok := cat.Get(it.Name)
+		if !ok {
+			return nil, nil, fmt.Errorf("table %s does not exist", it.Name)
+		}
+		mine := map[string]bool{sourceKey(it): true}
+		here := take(pool, placed, srcs, mine)
+		return ScanTable(cat, tbl, it.Alias, conjoin(here)), mine, nil
+
+	case *ast.Join:
+		left, leftSrc, err := buildFrom(cat, it.Left, srcs, pool, placed)
+		if err != nil {
+			return nil, nil, err
+		}
+		var right plan.Node
+		var rightSrc map[string]bool
+		if it.Type == ast.LeftJoin {
+			right, rightSrc, err = buildFrom(cat, it.Right, srcs, nil, nil)
+		} else {
+			right, rightSrc, err = buildFrom(cat, it.Right, srcs, pool, placed)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		mine := map[string]bool{}
+		for k := range leftSrc {
+			mine[k] = true
+		}
+		for k := range rightSrc {
+			mine[k] = true
+		}
+		node := &plan.Join{Left: left, Right: right, Type: it.Type}
+		if it.Type == ast.LeftJoin {
+			node.On = it.On
+			return node, mine, nil
+		}
+		return filtered(node, conjoin(take(pool, placed, srcs, mine))), mine, nil
+	default:
+		return nil, nil, fmt.Errorf("unknown FROM clause %T", item)
+	}
+}
+
+func take(pool []ast.Expression, placed []bool, srcs map[string]*catalog.Table, mine map[string]bool) []ast.Expression {
+	var out []ast.Expression
+	for i, p := range pool {
+		if placed[i] {
+			continue
+		}
+		used, ok := sourcesOf(p, srcs)
+		if !ok {
+			continue
+		}
+		fits := true
+		for k := range used {
+			if !mine[k] {
+				fits = false
+				break
+			}
+		}
+		if fits {
+			placed[i] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+var aggregateNames = map[string]bool{
+	"count": true,
+	"sum":   true,
+	"min":   true,
+	"max":   true,
+}
+
+type aggExtract struct {
+	calls []plan.AggCall
+	found bool
+}
+
+// func (a *aggExtract) rewrite(expr ast.Expression) (ast.Expression, error) {
+// 	switch e := expr.(type) {
+// 	case *ast.FuncCall:
+// 		if !aggregateNames[e.Name] {
+// 			return nil, fmt.Errorf("unknown function %s", e.Name)
+// 		}
+// 		if e.Star && e.Name != "count" {
+// 			return nil, fmt.Errorf("%s(*) is not supported", e.Name)
+// 		}
+// 		if !e.Star && len(e.Args) != 1 {
+// 			return nil, fmt.Errorf("%s() takes exactly one argument", e.Name)
+// 		}
+// 		a.found = true
+// 		label := fmt.Sprintf("%v", e)
+// 		for i, c := range a.calls {
+// 			if c.Label == label {
+// 				return &ast.Slot{Index: i, Label: label}, nil
+// 			}
+// 		}
+// 		call := plan.AggCall{Name: e.Name, Star: e.Star, Label: label}
+// 	}
+// 	return expr, nil
+// }

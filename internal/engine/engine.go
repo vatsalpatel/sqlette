@@ -501,6 +501,12 @@ func buildPlan(node plan.Node, depth int) string {
 			out += fmt.Sprintf(" offset %d", n.Offset)
 		}
 		return out + ")\n" + buildPlan(n.Input, depth+1)
+	case *plan.Join:
+		out := fmt.Sprintf("%s(%v-join", indent, n.Type)
+		if n.On != nil {
+			out += fmt.Sprintf(" (on %v)", n.On)
+		}
+		return out + ")\n" + buildPlan(n.Left, depth+1) + "\n" + buildPlan(n.Right, depth+1)
 	case *plan.Delete:
 		return fmt.Sprintf("%s(delete %s)\n", indent, n.Table) + buildPlan(n.Input, depth+1)
 	case *plan.Update:

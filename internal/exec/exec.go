@@ -268,6 +268,87 @@ func (l *limitOp) Next() (storage.Row, error) {
 
 func (l *limitOp) Close() error { return l.input.Close() }
 
+type nestedLoop struct {
+	left, right Operator
+	on          ast.Expression
+	scope       Scope
+	outer       bool
+	rightWidth  int
+	leftRow     storage.Row
+	rightOpen   bool
+	matched     bool
+}
+
+func (n *nestedLoop) Open() error {
+	n.leftRow = nil
+	n.rightOpen = false
+	n.matched = false
+	return n.left.Open()
+}
+
+func (n *nestedLoop) Next() (storage.Row, error) {
+	for {
+		if n.leftRow == nil {
+			row, err := n.left.Next()
+			if err != nil {
+				return nil, err
+			}
+			if n.rightOpen {
+				if err := n.right.Close(); err != nil {
+					return nil, err
+				}
+			}
+			if err := n.right.Open(); err != nil {
+				return nil, err
+			}
+			n.rightOpen = true
+			n.leftRow = row
+			n.matched = false
+		}
+		rightRow, err := n.right.Next()
+		if err == io.EOF {
+			left := n.leftRow
+			n.leftRow = nil
+			if n.outer && !n.matched {
+				out := make(storage.Row, 0, len(left)+n.rightWidth)
+				out = append(out, left...)
+				for range n.rightWidth {
+					out = append(out, values.NewNull())
+				}
+				return out, nil
+			}
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out := make(storage.Row, 0, len(n.leftRow)+len(rightRow))
+		out = append(out, n.leftRow...)
+		out = append(out, rightRow...)
+		if n.on != nil {
+			v, err := Eval(n.on, out, n.scope)
+			if err != nil {
+				return nil, err
+			}
+			if truth(v) != 1 {
+				continue
+			}
+		}
+		n.matched = true
+		return out, nil
+	}
+}
+
+func (n *nestedLoop) Close() error {
+	if n.rightOpen {
+		n.rightOpen = false
+		if err := n.right.Close(); err != nil {
+			return err
+		}
+	}
+	return n.left.Close()
+}
+
 func evalBound(b *plan.Bound) (*storage.Bound, error) {
 	if b == nil {
 		return nil, nil
@@ -347,6 +428,27 @@ func Build(node plan.Node, store *storage.Store) (Operator, Scope, error) {
 			return nil, nil, err
 		}
 		return &limitOp{input: child, count: n.Count, offset: n.Offset}, scope, nil
+	case *plan.Join:
+		left, leftScope, err := Build(n.Left, store)
+		if err != nil {
+			return nil, nil, err
+		}
+		right, rightScope, err := Build(n.Right, store)
+		if err != nil {
+			return nil, nil, err
+		}
+		scope := make(Scope, 0, len(leftScope)+len(rightScope))
+		scope = append(scope, leftScope...)
+		scope = append(scope, rightScope...)
+
+		nl := &nestedLoop{left: left, right: right, scope: scope, rightWidth: len(rightScope), outer: n.Type == ast.LeftJoin}
+		if n.On != nil {
+			if err := validate(n.On, scope); err != nil {
+				return nil, nil, err
+			}
+			nl.on = n.On
+		}
+		return nl, scope, nil
 	default:
 		return nil, nil, fmt.Errorf("unknown plan node %T", node)
 	}
@@ -562,6 +664,8 @@ func validate(expr ast.Expression, in Scope) error {
 		return validate(e.Right, in)
 	case *ast.Unary:
 		return validate(e.Operand, in)
+	case *ast.FuncCall:
+		return fmt.Errorf("unknown function %s", e.Name)
 	}
 	return nil
 }

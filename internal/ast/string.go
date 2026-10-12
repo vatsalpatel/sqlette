@@ -36,6 +36,21 @@ func (b *Binary) String() string {
 	return fmt.Sprintf("(%s %v %v)", opSym(b.Op), b.Left, b.Right)
 }
 
+func (f *FuncCall) String() string {
+	if f.Star {
+		return f.Name + "(*)"
+	}
+	args := make([]string, len(f.Args))
+	for i, a := range f.Args {
+		args[i] = fmt.Sprintf("%v", a)
+	}
+	return f.Name + "(" + strings.Join(args, ", ") + ")"
+}
+
+func (s *Slot) String() string {
+	return s.Label
+}
+
 func (c ResultColumn) String() string {
 	if c.Alias != "" {
 		return fmt.Sprintf("(as %v %s)", c.Expr, c.Alias)
@@ -50,14 +65,41 @@ func (t TableRef) String() string {
 	return t.Name
 }
 
+func (j *Join) String() string {
+	out := fmt.Sprintf("(%s %v %v", joinName(j.Type), j.Left, j.Right)
+	if j.On != nil {
+		out += fmt.Sprintf(" (on %v)", j.On)
+	}
+	return out + ")"
+}
+
+func (t JoinType) String() string { return joinName(t) }
+
+func joinName(t JoinType) string {
+	switch t {
+	case InnerJoin:
+		return "inner"
+	case CrossJoin:
+		return "cross"
+	case LeftJoin:
+		return "left"
+	case RightJoin:
+		return "right"
+	case OuterJoin:
+		return "outer"
+	default:
+		return "inner"
+	}
+}
+
 func (s *SelectStmt) String() string {
 	cols := make([]string, len(s.Columns))
 	for i, c := range s.Columns {
 		cols[i] = c.String()
 	}
 	out := "(select (cols " + strings.Join(cols, " ") + ")"
-	if s.From.Name != "" {
-		out += " (from " + s.From.String() + ")"
+	if s.From != nil {
+		out += fmt.Sprintf(" (from %v)", s.From)
 	}
 	if s.Where != nil {
 		out += fmt.Sprintf(" (where %v)", s.Where)

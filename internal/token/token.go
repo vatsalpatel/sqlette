@@ -58,6 +58,13 @@ const (
 	DESC
 	LIMIT
 	OFFSET
+	JOIN
+	LEFT
+	RIGHT
+	INNER
+	OUTER
+	CROSS
+	FULL
 
 	// operators & punctuation
 	EQ        // =
@@ -137,6 +144,13 @@ var keywords = map[string]Kind{
 	"DESC":        DESC,
 	"LIMIT":       LIMIT,
 	"OFFSET":      OFFSET,
+	"JOIN":        JOIN,
+	"LEFT":        LEFT,
+	"RIGHT":       RIGHT,
+	"INNER":       INNER,
+	"OUTER":       OUTER,
+	"CROSS":       CROSS,
+	"FULL":        FULL,
 }
 
 // Lookup maps a bare identifier to its keyword Kind, or IDENT if it is not a
@@ -195,6 +209,13 @@ var kindNames = map[Kind]string{
 	DESC:        "DESC",
 	LIMIT:       "LIMIT",
 	OFFSET:      "OFFSET",
+	JOIN:        "JOIN",
+	LEFT:        "LEFT",
+	RIGHT:       "RIGHT",
+	INNER:       "INNER",
+	OUTER:       "OUTER",
+	CROSS:       "CROSS",
+	FULL:        "FULL",
 	EQ:          "EQ",
 	NEQ:         "NEQ",
 	LT:          "LT",

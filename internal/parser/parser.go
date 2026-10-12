@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vatsalpatel/sqlette/internal/ast"
 	"github.com/vatsalpatel/sqlette/internal/token"
@@ -83,18 +84,11 @@ func (p *parser) parseSelect() (ast.Statement, error) {
 	stmt.Columns = cols
 
 	if p.accept(token.FROM) {
-		tbl, err := p.expect(token.IDENT)
+		from, err := p.parseFrom()
 		if err != nil {
 			return nil, err
 		}
-		stmt.From = ast.TableRef{Name: tbl.Lexeme}
-		if p.accept(token.AS) {
-			alias, err := p.expect(token.IDENT)
-			if err != nil {
-				return nil, err
-			}
-			stmt.From.Alias = alias.Lexeme
-		}
+		stmt.From = from
 	}
 
 	if p.accept(token.WHERE) {
@@ -164,6 +158,108 @@ func (p *parser) parseResultColumn() (ast.ResultColumn, error) {
 	return col, nil
 }
 
+func (p *parser) parseFrom() (ast.FromItem, error) {
+	left, err := p.parseTableRef()
+	if err != nil {
+		return nil, err
+	}
+	for {
+		typ, ok, err := p.acceptJoin()
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return left, nil
+		}
+		right, err := p.parseTableRef()
+		if err != nil {
+			return nil, err
+		}
+		join := &ast.Join{Left: left, Right: right, Type: typ}
+		if p.accept(token.ON) {
+			on, err := p.parseExpr(0)
+			if err != nil {
+				return nil, err
+			}
+			join.On = on
+		} else if typ == ast.InnerJoin {
+			join.Type = ast.CrossJoin
+		}
+		left = join
+	}
+}
+
+func (p *parser) parseTableRef() (ast.FromItem, error) {
+	tbl, err := p.expect(token.IDENT)
+	if err != nil {
+		return nil, err
+	}
+	ref := &ast.TableRef{Name: tbl.Lexeme}
+	if p.accept(token.AS) {
+		alias, err := p.expect(token.IDENT)
+		if err != nil {
+			return nil, err
+		}
+		ref.Alias = alias.Lexeme
+	}
+	return ref, nil
+}
+
+func (p *parser) acceptJoin() (ast.JoinType, bool, error) {
+	if p.accept(token.COMMA) {
+		return ast.CrossJoin, true, nil
+	}
+	switch p.peek().Kind {
+	case token.JOIN:
+		p.advance()
+		return ast.InnerJoin, true, nil
+	case token.INNER:
+		p.advance()
+		_, err := p.expect(token.JOIN)
+		return ast.InnerJoin, true, err
+	case token.CROSS:
+		p.advance()
+		_, err := p.expect(token.JOIN)
+		return ast.CrossJoin, true, err
+	case token.LEFT:
+		p.advance()
+		p.accept(token.OUTER)
+		_, err := p.expect(token.JOIN)
+		return ast.LeftJoin, true, err
+	case token.RIGHT, token.FULL:
+		return 0, false, Error{Pos: p.peek().Pos, Msg: fmt.Sprintf("%s JOIN is not supported", p.peek().Kind)}
+	}
+	return 0, false, nil
+}
+
+func (p *parser) parseCall(name string) (ast.Expression, error) {
+	call := &ast.FuncCall{Name: strings.ToLower(name)}
+	if p.accept(token.STAR) {
+		call.Star = true
+		if _, err := p.expect(token.RPAREN); err != nil {
+			return nil, err
+		}
+		return call, nil
+	}
+	if p.accept(token.RPAREN) {
+		return call, nil
+	}
+	for {
+		arg, err := p.parseExpr(0)
+		if err != nil {
+			return nil, err
+		}
+		call.Args = append(call.Args, arg)
+		if !p.accept(token.COMMA) {
+			break
+		}
+	}
+	if _, err := p.expect(token.RPAREN); err != nil {
+		return nil, err
+	}
+	return call, nil
+}
+
 func (p *parser) parseExpr(minBP int) (ast.Expression, error) {
 	left, err := p.parsePrefix()
 	if err != nil {
@@ -216,6 +312,9 @@ func (p *parser) parsePrefix() (ast.Expression, error) {
 				return nil, err
 			}
 			return &ast.ColumnRef{Table: name, Name: member.Lexeme}, nil
+		}
+		if p.accept(token.LPAREN) {
+			return p.parseCall(name)
 		}
 		return &ast.ColumnRef{Name: tok.Lexeme}, nil
 	case token.INT, token.FLOAT, token.STRING, token.NULL:

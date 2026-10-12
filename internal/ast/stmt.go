@@ -2,7 +2,7 @@ package ast
 
 type SelectStmt struct {
 	Columns []ResultColumn
-	From    TableRef
+	From    FromItem
 	Where   Expression
 	OrderBy []OrderTerm
 	Limit   Expression
@@ -22,6 +22,22 @@ type TableRef struct {
 type OrderTerm struct {
 	Expr Expression
 	Desc bool
+}
+
+type JoinType int
+
+const (
+	InnerJoin JoinType = iota
+	CrossJoin
+	LeftJoin
+	RightJoin
+	OuterJoin
+)
+
+type Join struct {
+	Left, Right FromItem
+	On          Expression
+	Type        JoinType
 }
 
 type InsertStmt struct {
@@ -87,3 +103,6 @@ func (s *BeginStmt) stmtNode()       {}
 func (s *CommitStmt) stmtNode()      {}
 func (s *RollbackStmt) stmtNode()    {}
 func (s *ExplainStmt) stmtNode()     {}
+
+func (t *TableRef) fromNode() {}
+func (j *Join) fromNode()     {}
