@@ -3,11 +3,13 @@ package exec
 import (
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"strconv"
 
 	"github.com/vatsalpatel/sqlette/internal/ast"
 	"github.com/vatsalpatel/sqlette/internal/plan"
+	"github.com/vatsalpatel/sqlette/internal/record"
 	"github.com/vatsalpatel/sqlette/internal/storage"
 	"github.com/vatsalpatel/sqlette/internal/token"
 	"github.com/vatsalpatel/sqlette/internal/values"
@@ -21,6 +23,10 @@ type Operator interface {
 type RowScanner interface {
 	Operator
 	RowID() int64
+}
+type accumulator interface {
+	add(v values.Value)
+	result() values.Value
 }
 
 func Scanner(op Operator) (RowScanner, bool) {
@@ -349,6 +355,205 @@ func (n *nestedLoop) Close() error {
 	return n.left.Close()
 }
 
+type groupState struct {
+	key  []values.Value
+	accs []accumulator
+}
+
+func newAccumulators(calls []plan.AggCall) []accumulator {
+	accs := make([]accumulator, len(calls))
+	for i, c := range calls {
+		accs[i] = newAccumulator(c.Name)
+	}
+	return accs
+}
+
+type aggregateOp struct {
+	input  Operator
+	groups []ast.Expression
+	calls  []plan.AggCall
+	scope  Scope
+	rows   []storage.Row
+	idx    int
+	done   bool
+}
+
+func (a *aggregateOp) Open() error {
+	a.rows, a.idx, a.done = nil, 0, false
+	return a.input.Open()
+}
+
+func (a *aggregateOp) Next() (storage.Row, error) {
+	if !a.done {
+		if err := a.build(); err != nil {
+			return nil, err
+		}
+		a.done = true
+	}
+	if a.idx >= len(a.rows) {
+		return nil, io.EOF
+	}
+	row := a.rows[a.idx]
+	a.idx++
+	return row, nil
+}
+
+func (a *aggregateOp) build() error {
+	index := map[string]int{}
+	var groups []*groupState
+
+	for {
+		row, err := a.input.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		key := make([]values.Value, len(a.groups))
+		for i, g := range a.groups {
+			v, err := Eval(g, row, a.scope)
+			if err != nil {
+				return err
+			}
+			key[i] = v
+		}
+		hash := string(record.Encode(groupHash(key)))
+		slot, ok := index[hash]
+		if !ok {
+			slot = len(groups)
+			index[hash] = slot
+			groups = append(groups, &groupState{key: key, accs: newAccumulators(a.calls)})
+		}
+		for i, c := range a.calls {
+			if c.Star {
+				groups[slot].accs[i].add(values.NewInteger(1))
+				continue
+			}
+			v, err := Eval(c.Arg, row, a.scope)
+			if err != nil {
+				return err
+			}
+			groups[slot].accs[i].add(v)
+		}
+	}
+
+	if len(a.groups) == 0 && len(groups) == 0 {
+		groups = append(groups, &groupState{accs: newAccumulators(a.calls)})
+	}
+
+	for _, g := range groups {
+		out := make(storage.Row, 0, len(g.key)+len(g.accs))
+		out = append(out, g.key...)
+		for _, acc := range g.accs {
+			out = append(out, acc.result())
+		}
+		a.rows = append(a.rows, out)
+	}
+	return nil
+}
+
+func groupHash(key []values.Value) []values.Value {
+	out := make([]values.Value, len(key))
+	for i, v := range key {
+		if v.Type == values.Real && !math.IsInf(v.Real, 0) && v.Real == math.Trunc(v.Real) {
+			out[i] = values.NewInteger(int64(v.Real))
+			continue
+		}
+		out[i] = v
+	}
+	return out
+}
+
+func (a *aggregateOp) Close() error { return a.input.Close() }
+
+func newAccumulator(name string) accumulator {
+	switch name {
+	case "count":
+		return &countAcc{}
+	case "sum":
+		return &sumAcc{}
+	case "avg":
+		return &avgAcc{}
+	case "min":
+		return &extremeAcc{want: -1}
+	case "max":
+		return &extremeAcc{want: 1}
+	default:
+		return &countAcc{}
+	}
+}
+
+type countAcc struct{ n int64 }
+
+func (c *countAcc) add(v values.Value) {
+	if v.Type != values.Null {
+		c.n++
+	}
+}
+func (c *countAcc) result() values.Value { return values.NewInteger(c.n) }
+
+type sumAcc struct {
+	total values.Value
+	seen  bool
+}
+
+func (s *sumAcc) add(v values.Value) {
+	if v.Type == values.Null {
+		return
+	}
+	if !s.seen {
+		s.total, s.seen = values.NewInteger(0), true
+	}
+	s.total = values.Add(s.total, v)
+}
+func (s *sumAcc) result() values.Value {
+	if !s.seen {
+		return values.NewNull()
+	}
+	return s.total
+}
+
+type avgAcc struct {
+	sum sumAcc
+	n   int64
+}
+
+func (a *avgAcc) add(v values.Value) {
+	if v.Type == values.Null {
+		return
+	}
+	a.sum.add(v)
+	a.n++
+}
+func (a *avgAcc) result() values.Value {
+	if a.n == 0 {
+		return values.NewNull()
+	}
+	return values.Div(a.sum.result(), values.NewReal(float64(a.n)))
+}
+
+type extremeAcc struct {
+	best values.Value
+	has  bool
+	want int
+}
+
+func (e *extremeAcc) add(v values.Value) {
+	if v.Type == values.Null {
+		return
+	}
+	if !e.has || values.Compare(v, e.best)*e.want > 0 {
+		e.best, e.has = v, true
+	}
+}
+func (e *extremeAcc) result() values.Value {
+	if !e.has {
+		return values.NewNull()
+	}
+	return e.best
+}
+
 func evalBound(b *plan.Bound) (*storage.Bound, error) {
 	if b == nil {
 		return nil, nil
@@ -449,6 +654,27 @@ func Build(node plan.Node, store *storage.Store) (Operator, Scope, error) {
 			nl.on = n.On
 		}
 		return nl, scope, nil
+	case *plan.Aggregate:
+		child, scope, err := Build(n.Input, store)
+		if err != nil {
+			return nil, nil, err
+		}
+		out := make(Scope, 0, len(n.Aggs)+len(n.GroupBy))
+		for _, g := range n.GroupBy {
+			if err := validate(g, scope); err != nil {
+				return nil, nil, err
+			}
+			out = append(out, Column{Name: fmt.Sprintf("%v", g)})
+		}
+		for _, a := range n.Aggs {
+			if a.Arg != nil {
+				if err := validate(a.Arg, scope); err != nil {
+					return nil, nil, err
+				}
+			}
+			out = append(out, Column{Name: a.Label})
+		}
+		return &aggregateOp{input: child, groups: n.GroupBy, calls: n.Aggs, scope: scope}, out, nil
 	default:
 		return nil, nil, fmt.Errorf("unknown plan node %T", node)
 	}
@@ -512,6 +738,12 @@ func Eval(pred ast.Expression, row storage.Row, scope Scope) (values.Value, erro
 				return values.NewNull(), err
 			}
 			return not3(op), nil
+		case token.MINUS:
+			op, err := Eval(pred.Operand, row, scope)
+			if err != nil {
+				return values.NewNull(), err
+			}
+			return values.Sub(values.NewInteger(0), op), nil
 		default:
 			return values.NewNull(), fmt.Errorf("unknown unary operator %s", pred.Op)
 		}
@@ -544,13 +776,21 @@ func Eval(pred ast.Expression, row storage.Row, scope Scope) (values.Value, erro
 		case token.PERCENT:
 			return values.Mod(l, r), nil
 		case token.IS:
-			if truth(l) == 1 {
+			if l.Type == values.Null || r.Type == values.Null {
+				if l.Type == values.Null && r.Type == values.Null {
+					return values.NewInteger(1), nil
+				}
 				return values.NewInteger(0), nil
 			}
-			return values.NewInteger(1), nil
+			return evalCompare(l, r, token.EQ), nil
 		default:
 			return values.NewNull(), fmt.Errorf("unknown binary operator %s", pred.Op)
 		}
+	case *ast.Slot:
+		if pred.Index >= len(row) {
+			return values.NewNull(), fmt.Errorf("slot %d out of range", pred.Index)
+		}
+		return row[pred.Index], nil
 	default:
 		return values.NewNull(), fmt.Errorf("unknown predicate %T", pred)
 	}
@@ -626,6 +866,13 @@ func not3(l values.Value) values.Value {
 }
 
 func EvalConst(expr ast.Expression) (values.Value, error) {
+	if u, ok := expr.(*ast.Unary); ok && u.Op == token.MINUS {
+		v, err := EvalConst(u.Operand)
+		if err != nil {
+			return values.Value{}, err
+		}
+		return values.Sub(values.NewInteger(0), v), nil
+	}
 	lit, ok := expr.(*ast.Literal)
 	if !ok {
 		return values.Value{}, fmt.Errorf("expected literal, got %T", expr)
@@ -665,7 +912,9 @@ func validate(expr ast.Expression, in Scope) error {
 	case *ast.Unary:
 		return validate(e.Operand, in)
 	case *ast.FuncCall:
-		return fmt.Errorf("unknown function %s", e.Name)
+		return fmt.Errorf("aggregate function %s not supported", e.Name)
+	case *ast.Slot:
+		return nil
 	}
 	return nil
 }

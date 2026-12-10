@@ -104,6 +104,16 @@ func (s *SelectStmt) String() string {
 	if s.Where != nil {
 		out += fmt.Sprintf(" (where %v)", s.Where)
 	}
+	if len(s.GroupBy) > 0 {
+		keys := make([]string, len(s.GroupBy))
+		for i, g := range s.GroupBy {
+			keys[i] = fmt.Sprintf("%v", g)
+		}
+		out += fmt.Sprintf(" (group %v)", strings.Join(keys, " "))
+	}
+	if s.Having != nil {
+		out += fmt.Sprintf(" (having %v)", s.Having)
+	}
 	if len(s.OrderBy) > 0 {
 		terms := make([]string, len(s.OrderBy))
 		for i, o := range s.OrderBy {

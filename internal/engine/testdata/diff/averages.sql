@@ -1,0 +1,11 @@
+CREATE TABLE t (a INT, b REAL);
+INSERT INTO t VALUES (1, 1.5);
+INSERT INTO t VALUES (5, 2.5);
+INSERT INTO t VALUES (3, NULL);
+INSERT INTO t VALUES (NULL, 4.0);
+SELECT avg(a), avg(b) FROM t;
+SELECT avg(a) FROM t WHERE a > 999;
+SELECT sum(a) / count(a) FROM t;
+SELECT sum(a) / count(*) FROM t;
+SELECT avg(a) * 3 FROM t;
+SELECT avg(a) FROM t GROUP BY a IS NULL ORDER BY a IS NULL;

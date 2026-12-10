@@ -240,6 +240,9 @@ func (s *Store) AttachIndex(name string, root pager.PageID, columns []int, uniqu
 	return ix, nil
 }
 
+func (s *Store) Reads() int  { return s.pager.Reads }
+func (s *Store) ResetReads() { s.pager.Reads = 0 }
+
 func (s *Store) Begin() error  { return s.pager.Begin() }
 func (s *Store) Commit() error { return s.pager.Commit() }
 

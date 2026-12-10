@@ -1,0 +1,17 @@
+CREATE TABLE sales (dept TEXT, amount INT, region TEXT);
+INSERT INTO sales VALUES ('eng', 10, 'eu');
+INSERT INTO sales VALUES ('ops', 20, 'eu');
+INSERT INTO sales VALUES ('eng', 30, 'us');
+INSERT INTO sales VALUES ('eng', NULL, 'us');
+INSERT INTO sales VALUES (NULL, 5, 'eu');
+SELECT dept, count(*) FROM sales GROUP BY dept ORDER BY dept;
+SELECT dept, count(amount), sum(amount) FROM sales GROUP BY dept ORDER BY dept;
+SELECT dept, min(amount), max(amount) FROM sales GROUP BY dept ORDER BY dept;
+SELECT dept FROM sales GROUP BY dept ORDER BY dept;
+SELECT dept, region, count(*) FROM sales GROUP BY dept, region ORDER BY dept, region;
+SELECT region, count(*) FROM sales WHERE amount > 5 GROUP BY region ORDER BY region;
+SELECT amount % 20, count(*) FROM sales GROUP BY amount % 20 ORDER BY amount % 20;
+SELECT dept, count(*) FROM sales GROUP BY dept ORDER BY count(*) DESC, dept;
+SELECT count(*), sum(amount), min(amount), max(amount) FROM sales;
+SELECT count(*) FROM sales WHERE amount > 999;
+SELECT sum(amount) FROM sales WHERE amount > 999;

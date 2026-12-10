@@ -113,14 +113,18 @@ func Select(cat *catalog.Catalog, stmt *ast.SelectStmt) (plan.Node, error) {
 		return nil, fmt.Errorf("unknown from clause %T", stmt.From)
 	}
 
-	keys, err := sortKeysFor(stmt)
+	ap, err := planAggregates(stmt)
 	if err != nil {
 		return nil, err
 	}
-	if len(keys) > 0 {
-		node = &plan.Sort{Input: node, Keys: keys}
+	if ap.grouped {
+		node = &plan.Aggregate{Input: node, GroupBy: ap.groups, Aggs: ap.calls}
+		node = filtered(node, ap.having)
 	}
-	node = &plan.Project{Input: node, Columns: stmt.Columns}
+	if len(ap.keys) > 0 {
+		node = &plan.Sort{Input: node, Keys: ap.keys}
+	}
+	node = &plan.Project{Input: node, Columns: ap.cols}
 
 	if stmt.Limit != nil {
 		count, offset, err := limitFor(stmt)
@@ -499,35 +503,165 @@ func take(pool []ast.Expression, placed []bool, srcs map[string]*catalog.Table, 
 var aggregateNames = map[string]bool{
 	"count": true,
 	"sum":   true,
+	"avg":   true,
 	"min":   true,
 	"max":   true,
 }
 
 type aggExtract struct {
-	calls []plan.AggCall
-	found bool
+	groups []ast.Expression
+	calls  []plan.AggCall
+	found  bool
 }
 
-// func (a *aggExtract) rewrite(expr ast.Expression) (ast.Expression, error) {
-// 	switch e := expr.(type) {
-// 	case *ast.FuncCall:
-// 		if !aggregateNames[e.Name] {
-// 			return nil, fmt.Errorf("unknown function %s", e.Name)
-// 		}
-// 		if e.Star && e.Name != "count" {
-// 			return nil, fmt.Errorf("%s(*) is not supported", e.Name)
-// 		}
-// 		if !e.Star && len(e.Args) != 1 {
-// 			return nil, fmt.Errorf("%s() takes exactly one argument", e.Name)
-// 		}
-// 		a.found = true
-// 		label := fmt.Sprintf("%v", e)
-// 		for i, c := range a.calls {
-// 			if c.Label == label {
-// 				return &ast.Slot{Index: i, Label: label}, nil
-// 			}
-// 		}
-// 		call := plan.AggCall{Name: e.Name, Star: e.Star, Label: label}
-// 	}
-// 	return expr, nil
-// }
+func (a *aggExtract) rewrite(expr ast.Expression) (ast.Expression, error) {
+	if i, ok := a.groupIndex(expr); ok {
+		return &ast.Slot{Index: i, Label: fmt.Sprintf("%v", expr)}, nil
+	}
+	switch e := expr.(type) {
+	case *ast.FuncCall:
+		if !aggregateNames[e.Name] {
+			return nil, fmt.Errorf("unknown function %s", e.Name)
+		}
+		if e.Star && e.Name != "count" {
+			return nil, fmt.Errorf("%s(*) is not supported", e.Name)
+		}
+		if !e.Star && len(e.Args) != 1 {
+			return nil, fmt.Errorf("%s() takes exactly one argument", e.Name)
+		}
+		a.found = true
+		label := fmt.Sprintf("%v", e)
+		for i, c := range a.calls {
+			if c.Label == label {
+				return &ast.Slot{Index: len(a.groups) + i, Label: label}, nil
+			}
+		}
+		call := plan.AggCall{Name: e.Name, Star: e.Star, Label: label}
+		if !e.Star {
+			call.Arg = e.Args[0]
+		}
+		a.calls = append(a.calls, call)
+		return &ast.Slot{Index: len(a.groups) + len(a.calls) - 1, Label: label}, nil
+	case *ast.Binary:
+		left, err := a.rewrite(e.Left)
+		if err != nil {
+			return nil, err
+		}
+		right, err := a.rewrite(e.Right)
+		if err != nil {
+			return nil, err
+		}
+		return &ast.Binary{Left: left, Op: e.Op, Right: right}, nil
+	case *ast.Unary:
+		operand, err := a.rewrite(e.Operand)
+		if err != nil {
+			return nil, err
+		}
+		return &ast.Unary{Op: e.Op, Operand: operand}, nil
+	default:
+		return expr, nil
+	}
+}
+
+func (a *aggExtract) groupIndex(expr ast.Expression) (int, bool) {
+	label := fmt.Sprintf("%v", expr)
+	for i, g := range a.groups {
+		if fmt.Sprintf("%v", g) == label {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+type aggPlan struct {
+	calls   []plan.AggCall
+	groups  []ast.Expression
+	cols    []ast.ResultColumn
+	having  ast.Expression
+	keys    []plan.SortKey
+	grouped bool
+}
+
+func planAggregates(stmt *ast.SelectStmt) (*aggPlan, error) {
+	ex := aggExtract{groups: stmt.GroupBy}
+
+	cols := make([]ast.ResultColumn, len(stmt.Columns))
+	for i, c := range stmt.Columns {
+		expr, err := ex.rewrite(c.Expr)
+		if err != nil {
+			return nil, err
+		}
+		cols[i] = ast.ResultColumn{Expr: expr, Alias: c.Alias}
+	}
+
+	var having ast.Expression
+	if stmt.Having != nil {
+		h, err := ex.rewrite(stmt.Having)
+		if err != nil {
+			return nil, err
+		}
+		having = h
+	}
+
+	raw, err := sortKeysFor(stmt)
+	if err != nil {
+		return nil, err
+	}
+
+	out := &aggPlan{
+		groups:  stmt.GroupBy,
+		calls:   ex.calls,
+		having:  having,
+		keys:    raw,
+		cols:    stmt.Columns,
+		grouped: ex.found || len(stmt.GroupBy) > 0 || stmt.Having != nil,
+	}
+	if !out.grouped {
+		return out, nil
+	}
+
+	out.cols = cols
+	out.keys = make([]plan.SortKey, len(raw))
+	for i, k := range raw {
+		expr, err := ex.rewrite(k.Expr)
+		if err != nil {
+			return nil, err
+		}
+		out.keys[i] = plan.SortKey{Expr: expr, Desc: k.Desc}
+	}
+	out.calls = ex.calls
+
+	for _, c := range out.cols {
+		if err := noBareColumns(c.Expr); err != nil {
+			return nil, err
+		}
+	}
+	if out.having != nil {
+		if err := noBareColumns(out.having); err != nil {
+			return nil, err
+		}
+	}
+	for _, k := range out.keys {
+		if err := noBareColumns(k.Expr); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func noBareColumns(expr ast.Expression) error {
+	switch e := expr.(type) {
+	case *ast.ColumnRef:
+		return fmt.Errorf("column %v must appear inside an aggregate", e)
+	case *ast.Star:
+		return fmt.Errorf("* cannot be mixed with aggregates")
+	case *ast.Binary:
+		if err := noBareColumns(e.Left); err != nil {
+			return err
+		}
+		return noBareColumns(e.Right)
+	case *ast.Unary:
+		return noBareColumns(e.Operand)
+	}
+	return nil
+}

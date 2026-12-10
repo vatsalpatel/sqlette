@@ -1,0 +1,13 @@
+CREATE TABLE sales (dept TEXT, amount INT);
+INSERT INTO sales VALUES ('eng', 10);
+INSERT INTO sales VALUES ('ops', 20);
+INSERT INTO sales VALUES ('eng', 30);
+INSERT INTO sales VALUES ('eng', 5);
+INSERT INTO sales VALUES ('legal', 1);
+SELECT dept, count(*) FROM sales GROUP BY dept HAVING count(*) > 1 ORDER BY dept;
+SELECT dept FROM sales GROUP BY dept HAVING sum(amount) > 20 ORDER BY dept;
+SELECT dept, sum(amount) FROM sales GROUP BY dept HAVING count(*) = 1 ORDER BY dept;
+SELECT dept, count(*) FROM sales WHERE amount > 4 GROUP BY dept HAVING count(*) > 1 ORDER BY dept;
+SELECT count(*) FROM sales HAVING count(*) > 1;
+SELECT count(*) FROM sales HAVING count(*) > 99;
+SELECT dept, count(*) FROM sales GROUP BY dept HAVING count(*) > 1 ORDER BY count(*) DESC LIMIT 1;

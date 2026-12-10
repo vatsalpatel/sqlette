@@ -184,6 +184,14 @@ func (c *indexCursor) Next() bool {
 		}
 		load := entry[0]
 
+		// No comparison against NULL is ever true, so a bounded scan has to skip
+		// the NULL keys sitting at the front of the tree. An upper bound alone
+		// would otherwise admit them: Compare(NULL, x) is -1, which passes a
+		// check that only looks for a value above the bound.
+		if load.Type == values.Null && (c.low != nil || c.high != nil) {
+			continue
+		}
+
 		if c.low != nil && !c.low.Inclusive && values.Compare(load, c.low.Value) <= 0 {
 			continue
 		}

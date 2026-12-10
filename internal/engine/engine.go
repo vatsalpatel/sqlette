@@ -507,6 +507,19 @@ func buildPlan(node plan.Node, depth int) string {
 			out += fmt.Sprintf(" (on %v)", n.On)
 		}
 		return out + ")\n" + buildPlan(n.Left, depth+1) + "\n" + buildPlan(n.Right, depth+1)
+	case *plan.Aggregate:
+		head := indent + "(aggregate"
+		if len(n.GroupBy) > 0 {
+			keys := make([]string, len(n.GroupBy))
+			for i, g := range n.GroupBy {
+				keys[i] = fmt.Sprintf("%v", g)
+			}
+			head += fmt.Sprintf(" (group %s)", strings.Join(keys, " "))
+		}
+		for _, a := range n.Aggs {
+			head += fmt.Sprintf(" %s", a.Label)
+		}
+		return head + ")\n" + buildPlan(n.Input, depth+1)
 	case *plan.Delete:
 		return fmt.Sprintf("%s(delete %s)\n", indent, n.Table) + buildPlan(n.Input, depth+1)
 	case *plan.Update:

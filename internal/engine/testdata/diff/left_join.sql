@@ -1,0 +1,14 @@
+CREATE TABLE emp (id INT, name TEXT, dept INT);
+CREATE TABLE dept (id INT, name TEXT);
+INSERT INTO emp VALUES (1, 'ada', 10);
+INSERT INTO emp VALUES (2, 'alan', 20);
+INSERT INTO emp VALUES (3, 'bob', NULL);
+INSERT INTO dept VALUES (10, 'eng');
+INSERT INTO dept VALUES (20, 'ops');
+INSERT INTO dept VALUES (30, 'legal');
+SELECT e.name, d.name FROM emp AS e LEFT JOIN dept AS d ON e.dept = d.id ORDER BY e.id;
+SELECT e.name, d.id FROM emp AS e LEFT OUTER JOIN dept AS d ON e.dept = d.id ORDER BY e.id;
+SELECT e.name, d.name FROM emp AS e LEFT JOIN dept AS d ON e.dept = d.id AND d.name = 'eng' ORDER BY e.id;
+SELECT e.name, d.name FROM emp AS e LEFT JOIN dept AS d ON e.dept = d.id WHERE d.name = 'eng' ORDER BY e.id;
+SELECT e.name FROM emp AS e LEFT JOIN dept AS d ON e.dept = d.id WHERE e.id > 1 ORDER BY e.id;
+SELECT e.name, d.name FROM emp AS e LEFT JOIN dept AS d ON 0 = 1 ORDER BY e.id;

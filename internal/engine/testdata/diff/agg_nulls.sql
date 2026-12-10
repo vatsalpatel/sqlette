@@ -1,0 +1,13 @@
+CREATE TABLE t (a INT, b REAL, c TEXT);
+INSERT INTO t VALUES (NULL, NULL, NULL);
+INSERT INTO t VALUES (1, 1.5, 'x');
+INSERT INTO t VALUES (NULL, 2.5, 'y');
+INSERT INTO t VALUES (3, NULL, NULL);
+SELECT count(*), count(a), count(b), count(c) FROM t;
+SELECT sum(a), sum(b) FROM t;
+SELECT min(a), max(a), min(c), max(c) FROM t;
+SELECT count(*) + 1 FROM t;
+SELECT sum(a) + sum(a) FROM t;
+CREATE TABLE empty (a INT);
+SELECT count(*), count(a), sum(a), min(a), max(a) FROM empty;
+SELECT count(*) FROM empty WHERE a > 1;

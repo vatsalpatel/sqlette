@@ -4,6 +4,8 @@ type SelectStmt struct {
 	Columns []ResultColumn
 	From    FromItem
 	Where   Expression
+	GroupBy []Expression
+	Having  Expression
 	OrderBy []OrderTerm
 	Limit   Expression
 	Offset  Expression

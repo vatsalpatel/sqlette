@@ -1,0 +1,16 @@
+CREATE TABLE t (a INT, b TEXT, c REAL);
+INSERT INTO t VALUES (1, 'Apple', 1.0);
+INSERT INTO t VALUES (2, 'apple', 2.0);
+INSERT INTO t VALUES (3, 'Banana', 3.0);
+INSERT INTO t VALUES (4, '', 4.0);
+SELECT b FROM t ORDER BY b;
+SELECT b FROM t ORDER BY b DESC;
+SELECT max(b), min(b) FROM t;
+SELECT b || 'x' FROM t ORDER BY a;
+SELECT a, c FROM t ORDER BY c DESC;
+SELECT sum(c), avg(c) FROM t;
+SELECT a > 2, a = 2, a <> 2 FROM t ORDER BY a;
+SELECT a FROM t WHERE b = '';
+SELECT 7 / 2, 7 % 3;
+SELECT a / 2, a % 2 FROM t ORDER BY a;
+SELECT a + c, a * c FROM t ORDER BY a;

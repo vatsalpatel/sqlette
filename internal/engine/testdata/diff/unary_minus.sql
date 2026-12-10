@@ -1,0 +1,10 @@
+CREATE TABLE t (a INT, b REAL);
+INSERT INTO t VALUES (1, 1.5);
+INSERT INTO t VALUES (-2, -2.5);
+INSERT INTO t VALUES (3, 0.0);
+SELECT -7, -7 / 2, -7 % 3;
+SELECT -a, -b FROM t ORDER BY a;
+SELECT a FROM t WHERE a = -2;
+SELECT a FROM t WHERE a < 0;
+SELECT a FROM t ORDER BY -a;
+SELECT sum(-a), min(-a), max(-a) FROM t;

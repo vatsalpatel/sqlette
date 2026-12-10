@@ -65,6 +65,8 @@ const (
 	OUTER
 	CROSS
 	FULL
+	GROUP
+	HAVING
 
 	// operators & punctuation
 	EQ        // =
@@ -151,6 +153,8 @@ var keywords = map[string]Kind{
 	"OUTER":       OUTER,
 	"CROSS":       CROSS,
 	"FULL":        FULL,
+	"GROUP":       GROUP,
+	"HAVING":      HAVING,
 }
 
 // Lookup maps a bare identifier to its keyword Kind, or IDENT if it is not a
@@ -216,6 +220,8 @@ var kindNames = map[Kind]string{
 	OUTER:       "OUTER",
 	CROSS:       "CROSS",
 	FULL:        "FULL",
+	GROUP:       "GROUP",
+	HAVING:      "HAVING",
 	EQ:          "EQ",
 	NEQ:         "NEQ",
 	LT:          "LT",

@@ -99,6 +99,30 @@ func (p *parser) parseSelect() (ast.Statement, error) {
 		stmt.Where = where
 	}
 
+	if p.accept(token.GROUP) {
+		if _, err := p.expect(token.BY); err != nil {
+			return nil, err
+		}
+		for {
+			expr, err := p.parseExpr(0)
+			if err != nil {
+				return nil, err
+			}
+			stmt.GroupBy = append(stmt.GroupBy, expr)
+			if !p.accept(token.COMMA) {
+				break
+			}
+		}
+	}
+
+	if p.accept(token.HAVING) {
+		having, err := p.parseExpr(0)
+		if err != nil {
+			return nil, err
+		}
+		stmt.Having = having
+	}
+
 	if p.accept(token.ORDER) {
 		if _, err := p.expect(token.BY); err != nil {
 			return nil, err

@@ -1,0 +1,17 @@
+CREATE TABLE emp (id INT, name TEXT, dept INT);
+CREATE TABLE dept (id INT, name TEXT);
+INSERT INTO emp VALUES (1, 'ada', 10);
+INSERT INTO emp VALUES (2, 'alan', 20);
+INSERT INTO emp VALUES (3, 'grace', 10);
+INSERT INTO emp VALUES (4, 'bob', NULL);
+INSERT INTO dept VALUES (10, 'eng');
+INSERT INTO dept VALUES (20, 'ops');
+INSERT INTO dept VALUES (30, 'legal');
+SELECT e.name, d.name FROM emp AS e JOIN dept AS d ON e.dept = d.id ORDER BY e.id;
+SELECT e.name, d.name FROM emp AS e, dept AS d WHERE e.dept = d.id ORDER BY e.id;
+SELECT e.name FROM emp AS e CROSS JOIN dept AS d ORDER BY e.id, d.id;
+SELECT e.name, d.name FROM emp AS e JOIN dept AS d ON e.dept = d.id WHERE d.name = 'eng' ORDER BY e.id;
+SELECT e.name FROM emp AS e JOIN dept AS d ON e.dept = d.id WHERE e.id > 1 ORDER BY e.id;
+SELECT a.name, b.name FROM emp AS a JOIN emp AS b ON a.dept = b.dept WHERE a.id < b.id ORDER BY a.id;
+CREATE INDEX idx_dept_id ON dept (id);
+SELECT e.name, d.name FROM emp AS e JOIN dept AS d ON e.dept = d.id WHERE d.id = 10 ORDER BY e.id;

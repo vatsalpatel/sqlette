@@ -27,13 +27,21 @@ import (
 // Both sides are canonicalised from *values*, never from printed output, so
 // float formatting and quoting can never be the thing that differs.
 
-// canonicalise renders one result set. Rows are sorted because neither engine
-// promises an order without ORDER BY, and sqlette deliberately returns index
-// order when it uses an index while SQLite may do anything at all.
-func canonicalise(rows []string) string {
+// canonicalise renders one result set. Without an ORDER BY neither engine
+// promises an order, so the rows are compared as a set: sqlette returns index
+// order when it uses an index, and group order follows whichever access path
+// fed the aggregate. With an ORDER BY the order is the answer, so sorting here
+// would hide exactly the bugs this milestone can produce.
+func canonicalise(rows []string, ordered bool) string {
 	out := slices.Clone(rows)
-	slices.Sort(out)
+	if !ordered {
+		slices.Sort(out)
+	}
 	return strings.Join(out, "\n")
+}
+
+func isOrdered(stmt string) bool {
+	return strings.Contains(strings.ToUpper(stmt), "ORDER BY")
 }
 
 func fmtValue(v values.Value) string {
@@ -115,7 +123,7 @@ func runSqlette(t *testing.T, script string) []string {
 			}
 			rows = append(rows, strings.Join(cells, "|"))
 		}
-		results = append(results, canonicalise(rows))
+		results = append(results, canonicalise(rows, isOrdered(stmt)))
 	}
 	return results
 }
@@ -157,7 +165,7 @@ func runSQLite(t *testing.T, script string) []string {
 		}
 		assert.NoError(t, q.Err())
 		assert.NoError(t, q.Close())
-		results = append(results, canonicalise(rows))
+		results = append(results, canonicalise(rows, isOrdered(stmt)))
 	}
 	return results
 }
@@ -208,4 +216,62 @@ func indentBlock(s string) string {
 		return "    (no rows)"
 	}
 	return "    " + strings.ReplaceAll(s, "\n", "\n    ")
+}
+
+// stripIndexes removes the plain CREATE INDEX statements from a script so the
+// same queries can be run with no index to choose. CREATE UNIQUE INDEX stays:
+// it is a constraint, so dropping it changes which inserts succeed.
+func stripIndexes(script string) string {
+	var kept []string
+	for _, stmt := range statements(script) {
+		upper := strings.ToUpper(strings.TrimSpace(stmt))
+		if strings.HasPrefix(upper, "CREATE INDEX") {
+			continue
+		}
+		kept = append(kept, stmt)
+	}
+	return strings.Join(kept, ";\n") + ";"
+}
+
+// An index changes which access path runs underneath a query and must never
+// change the rows it returns. Running every script a second time with its
+// indexes removed is a cheaper version of the forced-seqscan hook: it needs no
+// engine knob and it covers whatever the scripts already exercise.
+func TestIndexedAndUnindexedAgree(t *testing.T) {
+	scripts, err := filepath.Glob(filepath.Join("testdata", "diff", "*.sql"))
+	assert.NoError(t, err)
+
+	for _, path := range scripts {
+		raw, err := os.ReadFile(path)
+		assert.NoError(t, err)
+		script := string(raw)
+
+		stripped := stripIndexes(script)
+		if stripped == strings.Join(statements(script), ";\n")+";" {
+			continue
+		}
+
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			withIndexes := runSqlette(t, script)
+			without := runSqlette(t, stripped)
+
+			if len(withIndexes) != len(without) {
+				t.Fatalf("collected %d result sets with indexes and %d without",
+					len(withIndexes), len(without))
+			}
+			i := 0
+			for _, stmt := range statements(script) {
+				if !isQuery(stmt) {
+					continue
+				}
+				a := canonicalise(strings.Split(withIndexes[i], "\n"), false)
+				b := canonicalise(strings.Split(without[i], "\n"), false)
+				if a != b {
+					t.Errorf("%s\n  with indexes:\n%s\n  without:\n%s",
+						stmt, indentBlock(a), indentBlock(b))
+				}
+				i++
+			}
+		})
+	}
 }
